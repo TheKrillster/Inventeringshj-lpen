@@ -321,8 +321,10 @@ class CountView(context: Context) : View(context) {
         val out = Bitmap.createBitmap((crop.width() * s).toInt().coerceAtLeast(700), (crop.height() * s).toInt() + head, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         c.drawColor(Look.LIGHT.bg)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Look.LIGHT.fg; textSize = 52f; typeface = Look.font(context, 600) }
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Look.LIGHT.fg; textSize = 52f; typeface = Look.font(context, 600); letterSpacing = Look.BIG_TRACK
+            if (android.os.Build.VERSION.SDK_INT >= 29) wordSpacing = 52f * Look.BIG_WORD }
         c.drawText(header1, 28f, 64f, tp)
+        tp.letterSpacing = 0f; if (android.os.Build.VERSION.SDK_INT >= 29) tp.wordSpacing = 0f
         tp.textSize = 34f; tp.typeface = Look.font(context, 500); tp.color = Look.LIGHT.dim
         c.drawText(header2, 28f, 116f, tp)
         c.save()

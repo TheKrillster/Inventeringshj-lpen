@@ -25,8 +25,9 @@ Samma familj som Hempanelen och Skivbacken, men ett arbetsverktyg för lagret. T
 - Tejpbiten är mindre än föremålet så att man ser det runt om. Utzoomat visas bara tejpen, siffrorna kommer när man zoomar in.
 
 ## Text
-- Inter Tight (assets/fonts, OFL). 600 till stort, 500 till resten, 700 till siffrorna på tejpen.
-- Stort: spärrning -0,05 till -0,06 em, radhöjd 0,9.
+- Outfit (assets/fonts, OFL), statiska .ttf från Google Fonts eftersom appen inte använder WebView. 600 till stort, 500 till resten, 700 till siffrorna på tejpen.
+- Stort (26 sp och uppåt): spärrning -0,035 em och ordmellanrum +0,05 em, radhöjd 0,9.
+- Mycket stora siffror är exakt lika höga: `Look.raka()` skalar runda siffror så att de inte sticker upp över de raka (samma som `rakaSiffror()` i Hempanelen).
 
 ## Form och tryck
 - Raka hörn, tunna linjer, inga skuggor, inga kort, inga pillerknappar.

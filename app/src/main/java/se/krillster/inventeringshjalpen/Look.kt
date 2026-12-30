@@ -4,12 +4,16 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ReplacementSpan
 import android.view.View
 
 /**
  * Inventeringshjälpens utseende – samma familj som Hempanelen (se DESIGN.md):
- * Inter Tight, benvitt/svart, raka hörn, tunna linjer. Egen accent: signalgul tejp.
+ * Outfit, benvitt/svart, raka hörn, tunna linjer. Egen accent: signalgul tejp.
  */
 object Look {
     class Pal(
@@ -44,9 +48,58 @@ object Look {
 
     private val fonts = HashMap<Int, Typeface>()
 
-    /** Inter Tight 500, 600 eller 700. */
+    /** Outfit 500, 600 eller 700. */
     fun font(ctx: Context, weight: Int): Typeface = fonts.getOrPut(weight) {
-        try { Typeface.createFromAsset(ctx.assets, "fonts/InterTight-$weight.ttf") } catch (e: Exception) { Typeface.DEFAULT_BOLD }
+        try { Typeface.createFromAsset(ctx.assets, "fonts/Outfit-$weight.ttf") } catch (e: Exception) { Typeface.DEFAULT_BOLD }
+    }
+
+    /** Stora rubriker: lite luftigare än Outfits egna mellanrum. */
+    const val BIG_TRACK = -0.035f
+    const val BIG_WORD = 0.05f
+
+    private val digitFix = HashMap<Typeface, Array<FloatArray>>()
+
+    /**
+     * Gör alla siffror exakt lika höga som "1" (som rakaSiffror() i Hempanelen).
+     * Runda siffror ritas annars lite över och under raka. För varje siffra:
+     * skala k = h1 / (över + under), flytta upp med under * k, med baslinjen som ankare.
+     */
+    fun raka(s: CharSequence, tf: Typeface): CharSequence {
+        val fix = digitFix.getOrPut(tf) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textSize = 1000f }
+            val r = Rect()
+            p.getTextBounds("1", 0, 1, r)
+            val h = -r.top.toFloat()
+            Array(10) { i ->
+                p.getTextBounds("$i", 0, 1, r)
+                val up = -r.top.toFloat(); val down = r.bottom.toFloat()
+                val k = if (h > 0 && up + down > 0) h / (up + down) else 1f
+                floatArrayOf(k, down / 1000f)
+            }
+        }
+        val out = SpannableString(s)
+        for (i in s.indices) {
+            val c = s[i]
+            if (c in '0'..'9') {
+                val f = fix[c - '0']
+                if (f[0] in 0.8f..1.2f) out.setSpan(RakSiffra(f[0], f[1]), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        return out
+    }
+
+    private class RakSiffra(val k: Float, val downEm: Float) : ReplacementSpan() {
+        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            if (fm != null) paint.getFontMetricsInt(fm)
+            return Math.round(paint.measureText(text, start, end))
+        }
+        override fun draw(c: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+            c.save()
+            c.translate(x, y - downEm * paint.textSize * k)
+            c.scale(1f, k)
+            c.drawText(text, start, end, 0f, 0f, paint)
+            c.restore()
+        }
     }
 
     /**

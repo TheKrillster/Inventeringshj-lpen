@@ -18,6 +18,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import org.json.JSONArray
 import org.json.JSONObject
@@ -295,10 +296,12 @@ class MainActivity : Activity(), CountView.Listener {
 
     private fun setEnabledLook(b: View?, on: Boolean) { b?.isEnabled = on; b?.alpha = if (on) 1f else 0.35f }
 
-    /** Text i Inter Tight. track = spärrning i em (negativ för stora siffror). */
+    /** Text i Outfit. Stort (26 sp och uppåt) får spärrning -0,035 em och ordmellanrum +0,05 em. */
     private fun label(s: String, size: Float = 15f, color: Int = pal.fg, weight: Int = 500, track: Float = 0f) = TextView(this).apply {
         text = s; textSize = size; setTextColor(color); typeface = tf(weight)
-        letterSpacing = track; includeFontPadding = false
+        val big = size >= 26f
+        letterSpacing = if (big) Look.BIG_TRACK else track; includeFontPadding = false
+        if (big && Build.VERSION.SDK_INT >= 29) paint.wordSpacing = textSize * Look.BIG_WORD
     }
 
     /** Det stora antalet – störst på skärmen. */
@@ -306,7 +309,7 @@ class MainActivity : Activity(), CountView.Listener {
         n.length >= 5 -> base * 0.66f
         n.length == 4 -> base * 0.8f
         else -> base
-    }, pal.fg, 600, -0.06f).apply { setLineSpacing(0f, 0.9f) }
+    }, pal.fg, 600).apply { setLineSpacing(0f, 0.9f); text = Look.raka(n, tf(600)) }
 
     private fun rule() = View(this).apply { setBackgroundColor(pal.rule) }
     private fun ruleLp() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, max(1, (1 * dp).roundToInt()))
@@ -692,7 +695,7 @@ class MainActivity : Activity(), CountView.Listener {
             setPadding(20.dp(), 8.dp(), 12.dp(), 0)
         }
         val names = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val mt = label("", 16f, pal.fg, 600)
+        val mt = label("", 16f, pal.fg, 600).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = (resources.displayMetrics.widthPixels * 0.55f).toInt() }
         val dt = label("", 16f, pal.dim).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(8.dp(), 0, 0, 0) }
         names.addView(mt); names.addView(dt)
         top.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -959,7 +962,7 @@ class MainActivity : Activity(), CountView.Listener {
     private fun updateCount() {
         if (!onCountScreen) return
         val st = stats()
-        countText?.text = if (bitmap == null) "–" else "${total()}"
+        countText?.text = Look.raka(if (bitmap == null) "–" else "${total()}", tf(600))
         countText?.let { val n = it.text.toString(); it.textSize = when { n.length >= 5 -> 63f; n.length == 4 -> 77f; else -> 96f } }
         unitText?.text = unitWord(material)
         partsText?.text = if (parts.isEmpty()) "" else "del ${parts.size + 1}"
@@ -1231,7 +1234,8 @@ class MainActivity : Activity(), CountView.Listener {
                 orientation = LinearLayout.VERTICAL; setPadding(0, 12.dp(), 0, 12.dp()); minimumHeight = 64.dp()
                 val l1 = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
                 l1.addView(label("${h.total}", 30f, pal.fg, 600, -0.04f))
-                l1.addView(label(h.material, 18f, pal.fg, 600).apply { setPadding(10.dp(), 0, 0, 3.dp()) })
+                l1.addView(label(h.material, 18f, pal.fg, 600).apply { setPadding(10.dp(), 0, 0, 3.dp()); setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(l1)
                 addView(label(listOf(h.time, h.article.ifBlank { null }?.let { "art $it" }, h.batch.ifBlank { null }?.let { "batch $it" },
                     h.location.ifBlank { null }).filterNotNull().joinToString(" · "), 15f, pal.dim), lp(top = 4))
