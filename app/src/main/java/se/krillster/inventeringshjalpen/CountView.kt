@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.view.MotionEvent
@@ -53,14 +52,8 @@ class CountView(context: Context) : View(context) {
     private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val fillAuto = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(225, 232, 84, 28) }
-    private val fillManual = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 31, 95, 191) }
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textAlign = Paint.Align.CENTER; isFakeBoldText = true
-    }
-    private val shade = Paint().apply { color = Color.argb(115, 0, 0, 0) }
-    private val guide = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.rgb(255, 210, 63) }
+    private val shade = Paint().apply { color = Color.argb(120, 0, 0, 0) }
+    private val guide = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     // pågående drag
     private var downX = 0f; private var downY = 0f
@@ -213,30 +206,29 @@ class CountView(context: Context) : View(context) {
     // ---------- ritning ----------
     override fun onDraw(c: Canvas) {
         super.onDraw(c)
-        c.drawColor(Color.rgb(42, 41, 38))
+        c.drawColor(Look.pal.stage)
         val b = bitmap ?: return
         if (needFit) fit()
         c.save()
         c.translate(tx, ty); c.scale(scale, scale)
         c.drawBitmap(b, 0f, 0f, bmpPaint)
         val px = 1f / scale
+        guide.color = Look.pal.acc
         area?.let { r ->
             c.drawRect(0f, 0f, b.width.toFloat(), r.top, shade)
             c.drawRect(0f, r.bottom, b.width.toFloat(), b.height.toFloat(), shade)
             c.drawRect(0f, r.top, r.left, r.bottom, shade)
             c.drawRect(r.right, r.top, b.width.toFloat(), r.bottom, shade)
-            guide.strokeWidth = 2 * density * px
-            guide.pathEffect = DashPathEffect(floatArrayOf(8 * density * px, 6 * density * px), 0f)
+            guide.strokeWidth = 2.5f * density * px
             c.drawRect(r, guide)
-            guide.pathEffect = null
         }
         line?.let { (a, e) ->
-            guide.strokeWidth = 2 * density * px
+            guide.strokeWidth = 2.5f * density * px
             c.drawLine(a.x, a.y, e.x, e.y, guide)
         }
         val ds = dragStart; val de = dragEnd
         if (ds != null && de != null && moved) {
-            guide.strokeWidth = 2 * density * px
+            guide.strokeWidth = 2.5f * density * px
             if (tool == Tool.AREA || tool == Tool.REF) c.drawRect(min(ds.x, de.x), min(ds.y, de.y), max(ds.x, de.x), max(ds.y, de.y), guide)
             else c.drawLine(ds.x, ds.y, de.x, de.y, guide)
         }
@@ -244,59 +236,74 @@ class CountView(context: Context) : View(context) {
         c.restore()
     }
 
-    /** Ritar markeringar i bildkoordinater. pxScale = skärmpixlar per bildpixel (för minsta storlek/text). */
+    private val tagFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tagStroke = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tagText = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tagFont by lazy { Look.font(context, 700) }
+
+    /**
+     * Ritar markeringar i bildkoordinater som tejpbitar med siffra.
+     * Gul tejp = appen hittade, mörk tejp med gul kant = tillagd av dig.
+     * Tejpen är mindre än föremålet så att man ser det runt omkring.
+     * pxScale = skärmpixlar per bildpixel (för minsta storlek/text).
+     */
     fun drawMarks(c: Canvas, pxScale: Float) {
         if (marks.isEmpty()) return
         val num = numbers()
         val ln = line
         if (sheetMode && ln != null) { drawTicks(c, pxScale, num, ln); return }
-        val r = max(3 * density / pxScale, markSize * 0.42f)
-        val showNum = r * pxScale >= 7 * density
-        ring.strokeWidth = max(1f / pxScale, r * 0.12f)
+        val ts = max(9 * density / pxScale, markSize * 0.34f)        // siffrans storlek i bildpixlar
+        val showNum = markSize * 0.34f * pxScale >= 8 * density        // ryms siffran på skärmen?
         marks.forEachIndexed { i, m ->
-            c.drawCircle(m.x, m.y, r, if (m.auto) fillAuto else fillManual)
-            c.drawCircle(m.x, m.y, r, ring)
             if (showNum) {
-                val t = num[i].toString()
-                text.textSize = when { t.length >= 4 -> r * 0.68f; t.length == 3 -> r * 0.8f; else -> r * 1.05f }
-                c.drawText(t, m.x, m.y - (text.ascent() + text.descent()) / 2, text)
+                Look.drawTag(c, m.x, m.y, num[i].toString(), m.auto, ts, tagFill, tagStroke, tagText, tagFont)
+            } else {
+                // utzoomat: bara en liten tejpbit utan siffra
+                val w = max(4 * density / pxScale, markSize * 0.5f); val h = max(2 * density / pxScale, markSize * 0.2f)
+                tagFill.style = Paint.Style.FILL
+                tagFill.color = if (m.auto) Look.pal.acc else Look.pal.ink
+                c.drawRect(m.x - w / 2, m.y - h / 2, m.x + w / 2, m.y + h / 2, tagFill)
+                if (!m.auto) {
+                    tagStroke.style = Paint.Style.STROKE; tagStroke.color = Look.pal.acc
+                    tagStroke.strokeWidth = max(1f / pxScale, h * 0.3f)
+                    c.drawRect(m.x - w / 2, m.y - h / 2, m.x + w / 2, m.y + h / 2, tagStroke)
+                }
             }
         }
     }
 
-    /** Skivor: ett streck tvärs linjen per skiva, nummer vid sidan. */
-    private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-    private val numBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 0, 0, 0) }
+    /** Skivor: en tejpremsa tvärs linjen per skiva, siffror vid sidan. */
+    private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.BUTT }
     private fun drawTicks(c: Canvas, pxScale: Float, num: IntArray, ln: Pair<Pt, Pt>) {
         val (a, e) = ln
         val len = hypot(e.x - a.x, e.y - a.y).coerceAtLeast(1f)
         val nx = -(e.y - a.y) / len; val ny = (e.x - a.x) / len // vinkelrätt mot linjen
         val pitch = markSize / 0.85f
         val half = max(pitch * 1.6f, 10 * density / pxScale)
-        tickPaint.strokeWidth = max(1.5f / pxScale, pitch * 0.22f)
+        val tw = max(1.5f / pxScale, pitch * 0.3f)
         val onScreen = pitch * pxScale
         val every = when { onScreen >= 9 * density -> 1; onScreen >= 4 * density -> 5; else -> 10 }
-        text.textSize = max(pitch * 0.9f, 9 * density / pxScale).coerceAtMost(pitch * every * 0.9f)
+        val ts = max(pitch * 0.9f, 9 * density / pxScale).coerceAtMost(pitch * every * 0.9f)
         marks.forEachIndexed { i, m ->
-            tickPaint.color = if (m.auto) fillAuto.color else fillManual.color
+            // tejpremsa; dina egna har gul kant runt en mörk remsa
+            if (!m.auto) {
+                tickPaint.color = Look.pal.acc; tickPaint.strokeWidth = tw * 1.8f
+                c.drawLine(m.x - nx * half, m.y - ny * half, m.x + nx * half, m.y + ny * half, tickPaint)
+            }
+            tickPaint.color = if (m.auto) Look.pal.acc else Look.pal.ink
+            tickPaint.strokeWidth = tw
             c.drawLine(m.x - nx * half, m.y - ny * half, m.x + nx * half, m.y + ny * half, tickPaint)
             val n = num[i]
             if (n % every == 0 || n == 1 || n == marks.size) {
-                val t = n.toString()
                 // varannan siffra på var sin sida så att de inte krockar
                 val side = if (every == 1 && n % 2 == 1) -1f else 1f
-                val off = side * (half + text.textSize * 1.4f)
-                val tx0 = m.x + nx * off
-                val ty0 = m.y + ny * off
-                val w = text.measureText(t) / 2 + text.textSize * 0.25f
-                c.drawRoundRect(tx0 - w, ty0 - text.textSize * 0.62f, tx0 + w, ty0 + text.textSize * 0.62f,
-                    text.textSize * 0.3f, text.textSize * 0.3f, numBg)
-                c.drawText(t, tx0, ty0 - (text.ascent() + text.descent()) / 2, text)
+                val off = side * (half + ts * 1.4f)
+                Look.drawTag(c, m.x + nx * off, m.y + ny * off, n.toString(), m.auto, ts, tagFill, tagStroke, tagText, tagFont)
             }
         }
     }
 
-    /** Skapar en bild med markeringar och en rubrikrad, beskuren till området. */
+    /** Skapar en bild med markeringar och en rubrikrad, beskuren till området. Alltid ljus (papper). */
     fun renderExport(header1: String, header2: String): Bitmap? {
         val b = bitmap ?: return null
         val pad = markSize * 1.5f
@@ -310,21 +317,21 @@ class CountView(context: Context) : View(context) {
         }
         crop.intersect(0f, 0f, b.width.toFloat(), b.height.toFloat())
         val s = min(2.5f, 2400f / max(crop.width(), crop.height()))
-        val head = 120
-        val out = Bitmap.createBitmap((crop.width() * s).toInt().coerceAtLeast(600), (crop.height() * s).toInt() + head, Bitmap.Config.ARGB_8888)
+        val head = 150
+        val out = Bitmap.createBitmap((crop.width() * s).toInt().coerceAtLeast(700), (crop.height() * s).toInt() + head, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
-        c.drawColor(Color.rgb(29, 29, 27))
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 40f; isFakeBoldText = true }
-        c.drawText(header1, 24f, 52f, tp)
-        tp.textSize = 32f; tp.isFakeBoldText = false; tp.color = Color.rgb(220, 220, 215)
-        c.drawText(header2, 24f, 100f, tp)
+        c.drawColor(Look.LIGHT.bg)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Look.LIGHT.fg; textSize = 52f; typeface = Look.font(context, 600) }
+        c.drawText(header1, 28f, 64f, tp)
+        tp.textSize = 34f; tp.typeface = Look.font(context, 500); tp.color = Look.LIGHT.dim
+        c.drawText(header2, 28f, 116f, tp)
         c.save()
         c.translate(0f, head.toFloat())
         c.scale(s, s)
         c.translate(-crop.left, -crop.top)
         c.clipRect(crop)
         c.drawBitmap(b, 0f, 0f, bmpPaint)
-        line?.let { (a, e) -> guide.strokeWidth = 2f / s; c.drawLine(a.x, a.y, e.x, e.y, guide) }
+        line?.let { (a, e) -> guide.color = Look.pal.acc; guide.strokeWidth = 2f / s; c.drawLine(a.x, a.y, e.x, e.y, guide) }
         drawMarks(c, s * 3f) // alltid nummer i exporten
         c.restore()
         return out

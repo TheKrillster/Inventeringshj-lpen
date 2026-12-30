@@ -1,11 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Grundtema. Appen sätter själv ljust/mörkt (Ljust · Mörkt · Telefonen) i koden. -->
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorPrimary">#1D1D1B</item>
-        <item name="android:colorPrimaryDark">#1D1D1B</item>
-        <item name="android:colorAccent">#E8541C</item>
-        <item name="android:statusBarColor">#1D1D1B</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
-        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:colorPrimary">#171412</item>
+        <item name="android:colorPrimaryDark">#ECE7DA</item>
+        <item name="android:colorAccent">#171412</item>
+        <item name="android:statusBarColor">#ECE7DA</item>
+        <item name="android:navigationBarColor">#ECE7DA</item>
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
+    <!-- Små frågerutor: raka hörn, appens färger -->
+    <style name="DlgLight" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#171412</item>
+        <item name="android:textColorPrimary">#171412</item>
+        <item name="android:textColorSecondary">#5E584E</item>
+        <item name="android:windowBackground">@drawable/dlg_light</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+    <style name="DlgDark" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FFD000</item>
+        <item name="android:textColorPrimary">#F1EBDE</item>
+        <item name="android:textColorSecondary">#9A9285</item>
+        <item name="android:windowBackground">@drawable/dlg_dark</item>
+        <item name="android:windowAnimationStyle">@null</item>
     </style>
 </resources>

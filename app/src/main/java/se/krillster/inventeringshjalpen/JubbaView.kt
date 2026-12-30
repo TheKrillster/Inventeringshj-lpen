@@ -38,7 +38,7 @@ class JubbaView(context: Context) : View(context) {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = ink
     }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER; isFakeBoldText = true
+        textAlign = Paint.Align.CENTER
     }
     private val path = Path()
     private val r = RectF()
@@ -185,17 +185,15 @@ class JubbaView(context: Context) : View(context) {
     }
 
     private fun bubble(c: Canvas, tipX: Float, tipY: Float, scale: Float, u: Float) {
-        text.textSize = 30 * d
+        text.textSize = 30 * d; text.typeface = Look.font(context, 700)
         val tw = text.measureText("Jubba!")
         val pw = tw + 32 * d; val ph = 58 * d
         val right = tipX - 4 * u; val left = right - pw
         val bottom = tipY - 6 * u; val top = bottom - ph
-        val rad = 18 * d
+        val rad = 0f                                      // raka hörn som resten av appen
         c.save()
         c.scale(scale, scale, tipX, tipY)
-        fill.color = Color.argb(45, 0, 0, 0)
-        r.set(left + 3 * d, top + 4 * d, right + 3 * d, bottom + 4 * d); c.drawRoundRect(r, rad, rad, fill)
-        fill.color = Color.WHITE
+        fill.color = Look.pal.acc                         // tejpgul bubbla
         r.set(left, top, right, bottom); c.drawRoundRect(r, rad, rad, fill)
         // spets mot gubben
         val ax = right - 34 * d; val bx = right - 12 * d
@@ -206,9 +204,10 @@ class JubbaView(context: Context) : View(context) {
         r.set(left, top, right, bottom); c.drawRoundRect(r, rad, rad, stroke)
         c.drawLine(ax, bottom, px, py, stroke)
         c.drawLine(px, py, bx, bottom, stroke)
-        fill.color = Color.WHITE                           // täck kantlinjen där spetsen sitter
+        fill.color = Look.pal.acc                         // täck kantlinjen där spetsen sitter
         r.set(ax + 1.5f * d, bottom - 3.5f * d, bx - 1.5f * d, bottom + 1.5f * d); c.drawRect(r, fill)
-        text.color = Color.rgb(232, 84, 28)
+        text.color = Look.pal.ink
+        text.typeface = Look.font(context, 700)
         c.drawText("Jubba!", (left + right) / 2, (top + bottom) / 2 - (text.ascent() + text.descent()) / 2, text)
         c.restore()
     }

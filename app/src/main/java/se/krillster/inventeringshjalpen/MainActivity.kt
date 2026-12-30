@@ -64,12 +64,6 @@ class MainActivity : Activity(), CountView.Listener {
         private const val REQ_LABEL = 3
         private const val MAX_DIM = 2000
 
-        private const val INK = 0xFF1D1D1B.toInt()
-        private const val ACCENT = 0xFFE8541C.toInt()
-        private const val BLUE = 0xFF1F5FBF.toInt()
-        private const val MUTED = 0xFF6B6A66.toInt()
-        private const val LINE = 0xFFDEDCD5.toInt()
-        private const val BG = 0xFFF4F3EF.toInt()
     }
 
     private val ui = Handler(Looper.getMainLooper())
@@ -121,6 +115,7 @@ class MainActivity : Activity(), CountView.Listener {
     // ================= livscykel =================
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Look.resolve(this); applySystemBars()
         fieldKeys.forEach { fields[it] = Store.getField(this, it) }
         val mats = Store.materials(this)
         material = mats.firstOrNull { it.id == Store.getLastMaterial(this) } ?: mats.first()
@@ -197,7 +192,7 @@ class MainActivity : Activity(), CountView.Listener {
             countView.bitmap = bmp
             applyMaterialToView()
             sens = o.optInt("sens", sens)
-            (sensRow?.findViewWithTag<SeekBar>("sens"))?.progress = sens - 1
+            setSens(sens)
             sheetPitchStrip = o.optDouble("pitch", 0.0).toFloat()
             o.optJSONArray("ref")?.let { a -> looseRef = floatArrayOf(a.optDouble(0).toFloat(), a.optDouble(1).toFloat(), a.optDouble(2).toFloat(), a.optDouble(3).toFloat()) }
             o.optJSONArray("area")?.let { a -> countView.area = RectF(a.optDouble(0).toFloat(), a.optDouble(1).toFloat(), a.optDouble(2).toFloat(), a.optDouble(3).toFloat()) }
@@ -242,115 +237,188 @@ class MainActivity : Activity(), CountView.Listener {
         if (onCountScreen) showHome() else super.onBackPressed()
     }
 
-    // ================= hjälpare för UI =================
+    // ================= hjälpare för UI (Hempanelens familj, se DESIGN.md) =================
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+    private val pal get() = Look.pal
+    private fun tf(w: Int) = Look.font(this, w)
 
-    private fun rounded(color: Int, radius: Int = 12, stroke: Int? = null): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(color); cornerRadius = radius * dp
-            if (stroke != null) setStroke(1.dp(), stroke)
+    /** Systemfälten följer appens tema. */
+    @Suppress("DEPRECATION")
+    private fun applySystemBars(w: android.view.Window? = window) {
+        w ?: return
+        w.statusBarColor = pal.bg
+        w.navigationBarColor = pal.bg
+        var flags = 0
+        if (!pal.dark) {
+            flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            if (android.os.Build.VERSION.SDK_INT >= 26) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
+        w.decorView.systemUiVisibility = flags
+    }
 
-    private fun btn(label: String, primary: Boolean = false, onClick: () -> Unit): Button =
+    private fun dlgTheme() = if (pal.dark) R.style.DlgDark else R.style.DlgLight
+    private fun dialog() = AlertDialog.Builder(this, dlgTheme())
+
+    /** Raka knappar: fylld tejpgul (huvudval) eller tunn ram. Minst 60 dp höga – går att träffa med handskar. */
+    private fun btn(label: String, primary: Boolean = false, size: Float = 19f, height: Int = 60, onClick: () -> Unit): Button =
         Button(this).apply {
             text = label
             isAllCaps = false
-            textSize = 15f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(if (primary) Color.WHITE else INK)
-            background = rounded(if (primary) ACCENT else Color.WHITE, 12, if (primary) null else LINE)
+            textSize = size
+            typeface = tf(600)
+            letterSpacing = -0.01f
             stateListAnimator = null
-            setPadding(14.dp(), 10.dp(), 14.dp(), 10.dp())
-            minHeight = 46.dp(); minimumHeight = 46.dp()
+            setPadding(10.dp(), 0, 10.dp(), 0)
+            minHeight = height.dp(); minimumHeight = height.dp(); minWidth = 0; minimumWidth = 0
+            styleButton(this, primary, false)
             setOnClickListener { onClick() }
         }
 
-    private fun setOn(b: Button?, on: Boolean) {
-        b ?: return
-        b.background = rounded(if (on) INK else Color.WHITE, 12, if (on) null else LINE)
-        b.setTextColor(if (on) Color.WHITE else INK)
+    private fun styleButton(b: Button, primary: Boolean, active: Boolean) {
+        val fill = when { primary -> pal.acc; active -> pal.fg; else -> 0 }
+        val normal = GradientDrawable().apply {
+            cornerRadius = 0f; setColor(fill)
+            if (!primary && !active) setStroke((1.5f * dp).roundToInt(), pal.fg)
+        }
+        val pressed = GradientDrawable().apply {
+            cornerRadius = 0f; setColor(if (primary || active) pal.dim else pal.rule)
+            if (!primary && !active) setStroke((1.5f * dp).roundToInt(), pal.fg)
+        }
+        b.background = android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pressed)
+            addState(intArrayOf(), normal)
+        }
+        b.setTextColor(when { primary -> pal.ink; active -> pal.bg; else -> pal.fg })
     }
 
-    private fun label(s: String, size: Float = 14f, color: Int = INK, bold: Boolean = false) = TextView(this).apply {
-        text = s; textSize = size; setTextColor(color)
-        if (bold) setTypeface(typeface, Typeface.BOLD)
+    private fun setOn(b: Button?, on: Boolean) { b?.let { styleButton(it, false, on) } }
+
+    private fun setEnabledLook(b: View?, on: Boolean) { b?.isEnabled = on; b?.alpha = if (on) 1f else 0.35f }
+
+    /** Text i Inter Tight. track = spärrning i em (negativ för stora siffror). */
+    private fun label(s: String, size: Float = 15f, color: Int = pal.fg, weight: Int = 500, track: Float = 0f) = TextView(this).apply {
+        text = s; textSize = size; setTextColor(color); typeface = tf(weight)
+        letterSpacing = track; includeFontPadding = false
     }
+
+    /** Det stora antalet – störst på skärmen. */
+    private fun bigNumber(n: String, base: Float) = label(n, when {
+        n.length >= 5 -> base * 0.66f
+        n.length == 4 -> base * 0.8f
+        else -> base
+    }, pal.fg, 600, -0.06f).apply { setLineSpacing(0f, 0.9f) }
+
+    private fun rule() = View(this).apply { setBackgroundColor(pal.rule) }
+    private fun ruleLp() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, max(1, (1 * dp).roundToInt()))
 
     private fun lp(w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT,
                    weight: Float = 0f, top: Int = 0, right: Int = 0) =
         LinearLayout.LayoutParams(w, h, weight).apply { topMargin = top.dp(); rightMargin = right.dp() }
 
+    private fun row(vararg views: View, gap: Int = 10): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        views.forEachIndexed { i, v -> addView(v, lp(0, weight = 1f, right = if (i < views.size - 1) gap else 0)) }
+    }
+
+    /** Ordet efter antalet: "148 rör." */
+    private fun unitWord(m: Material?) = when (m?.method) {
+        Method.HOLLOW -> "rör."
+        Method.SHEETS -> "skivor."
+        else -> "st."
+    }
+
     // ================= startsidan =================
     private fun showHome() {
         onCountScreen = false
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(INK)
-            setPadding(20.dp(), 22.dp(), 20.dp(), 20.dp())
-            addView(label("Inventeringshjälpen", 24f, Color.WHITE, true))
-            addView(label("Fota – räkna – rätta – rapportera", 14f, 0xFFBBBBBB.toInt()))
+        Look.resolve(this); applySystemBars()
+        val screen = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        screen.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        // överst: appens namn och temaval (alltid ljust, alltid mörkt eller som telefonen)
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(20.dp(), 14.dp(), 14.dp(), 0)
         }
-        // liten knapp i hörnet som kallar på gubben
-        val jubba = JubbaView(this)
-        val egg = TextView(this).apply {
-            text = "👷"; textSize = 18f; gravity = Gravity.CENTER
-            background = rounded(0xFF3A3936.toInt(), 18)
-            contentDescription = "Jubba"
-            setOnClickListener { jubba.play() }
+        top.addView(label("Inventeringshjälpen", 15f, pal.dim), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val cur = Store.getTheme(this)
+        for ((key, name) in listOf("light" to "Ljust", "dark" to "Mörkt", "system" to "Telefonen")) {
+            val on = cur == key
+            val t = label(name, 14f, if (on) pal.fg else pal.dim, if (on) 600 else 500).apply {
+                gravity = Gravity.CENTER; setPadding(9.dp(), 0, 9.dp(), 0)
+                if (on) background = GradientDrawable().apply { setStroke((1.5f * dp).roundToInt(), pal.fg) }
+                setOnClickListener { Store.setTheme(this@MainActivity, key); showHome() }
+            }
+            top.addView(t, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, 44.dp()))
         }
-        val headerFrame = FrameLayout(this).apply { setBackgroundColor(INK) }
-        headerFrame.addView(header, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        headerFrame.addView(egg, FrameLayout.LayoutParams(36.dp(), 36.dp(), Gravity.TOP or Gravity.END).apply { topMargin = 10.dp(); rightMargin = 10.dp() })
-        root.addView(headerFrame)
+        root.addView(top)
 
         val scroll = ScrollView(this)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16.dp(), 16.dp(), 16.dp(), 24.dp()) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(20.dp(), 26.dp(), 20.dp(), 16.dp()) }
         scroll.addView(col)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        col.addView(label("Vad ska du räkna?", 13f, MUTED, true))
+        col.addView(label("Vad räknar\ndu?", 46f, pal.fg, 600, -0.055f).apply { setLineSpacing(0f, 0.92f) })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(list, lp(top = 6))
+        col.addView(list, lp(top = 22))
         fun renderList() {
             list.removeAllViews()
             for (m in Store.materials(this)) {
                 val sel = m.id == material?.id
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = rounded(if (sel) 0xFFFFF3EC.toInt() else Color.WHITE, 12, if (sel) ACCENT else LINE)
-                    setPadding(14.dp(), 12.dp(), 14.dp(), 12.dp())
-                    addView(label(m.name, 16f, INK, true))
-                    val extra = buildString {
-                        append(m.method.short)
-                        if (m.perMark > 1) append(" · ${m.perMark} st per markering")
-                        if (m.article.isNotBlank()) append(" · art ${m.article}")
+                list.addView(rule(), ruleLp())
+                val item = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = 76.dp(); setPadding(0, 10.dp(), 0, 10.dp())
+                    // vald materialtyp får en tejpbit
+                    addView(View(this@MainActivity).apply { setBackgroundColor(if (sel) pal.acc else 0) },
+                        LinearLayout.LayoutParams(if (sel) 26.dp() else 0, 11.dp()).apply { rightMargin = if (sel) 14.dp() else 0 })
+                    val texts = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(label(m.name, 26f, pal.fg, 600, -0.03f))
+                        val extra = buildString {
+                            append(m.method.short)
+                            if (m.perMark > 1) append(" · ${m.perMark} st per markering")
+                            if (m.article.isNotBlank()) append(" · art ${m.article}")
+                        }
+                        addView(label(extra, 15f, pal.dim), lp(top = 4))
                     }
-                    addView(label(extra, 13f, MUTED))
+                    addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                     setOnClickListener { material = m; Store.setLastMaterial(this@MainActivity, m.id); renderList() }
                     setOnLongClickListener { editMaterial(m) { renderList() }; true }
                 }
-                list.addView(card, lp(top = 8))
+                list.addView(item)
             }
+            list.addView(rule(), ruleLp())
         }
         renderList()
-        val addRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        addRow.addView(btn("+ Ny materialtyp") { editMaterial(null) { renderList() } }, lp(0, weight = 1f, right = 8))
-        addRow.addView(btn("Ändra vald") { material?.let { m -> editMaterial(m) { renderList() } } }, lp(0, weight = 1f))
-        col.addView(addRow, lp(top = 10))
-        col.addView(label("Tips: håll inne på en materialtyp för att ändra eller ta bort den.", 12f, MUTED), lp(top = 6))
-
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.WHITE)
-            setPadding(16.dp(), 12.dp(), 16.dp(), 16.dp())
+        fun textRow(s: String, onClick: () -> Unit) = label(s, 18f, pal.fg, 600).apply {
+            gravity = Gravity.CENTER_VERTICAL; minHeight = 56.dp(); setOnClickListener { onClick() }
         }
-        val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        r1.addView(btn("Ta foto", true) { takePhoto(REQ_CAMERA) }, lp(0, weight = 1f, right = 8))
-        r1.addView(btn("Välj bild") { pickImage() }, lp(0, weight = 1f))
-        actions.addView(r1)
-        actions.addView(btn("Historik") { showHistory() }, lp(top = 8))
+        val jubba = JubbaView(this)
+        val extras = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val links = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(textRow("+ Ny materialtyp") { editMaterial(null) { renderList() } })
+            addView(textRow("Ändra vald") { material?.let { m -> editMaterial(m) { renderList() } } })
+        }
+        extras.addView(links, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // liten knapp i hörnet som kallar på gubben (Jubba!)
+        val egg = object : View(this) {
+            val p = android.graphics.Paint()
+            override fun onDraw(c: android.graphics.Canvas) {
+                p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 1.5f * dp; p.color = pal.fg
+                c.drawRect(p.strokeWidth, p.strokeWidth, width - p.strokeWidth, height - p.strokeWidth, p)
+                p.style = android.graphics.Paint.Style.FILL; p.color = pal.acc
+                c.drawRect(width * 0.28f, height * 0.44f, width * 0.72f, height * 0.56f, p)
+            }
+        }.apply { contentDescription = "Jubba"; setOnClickListener { jubba.play() } }
+        extras.addView(egg, LinearLayout.LayoutParams(48.dp(), 48.dp()))
+        col.addView(extras, lp(top = 4))
+
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(20.dp(), 8.dp(), 20.dp(), 16.dp()) }
+        actions.addView(btn("Fota", true, 26f, 76) { takePhoto(REQ_CAMERA) })
+        actions.addView(row(btn("Välj bild") { pickImage() }, btn("Historik") { showHistory() }), lp(top = 10))
         root.addView(actions)
-        val screen = FrameLayout(this)
-        screen.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         screen.addView(jubba, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(screen)
     }
@@ -361,10 +429,10 @@ class MainActivity : Activity(), CountView.Listener {
             setText(value); this.hint = hint; setSingleLine()
             if (number) inputType = InputType.TYPE_CLASS_NUMBER
         }
-        col.addView(label("Namn", 12f, MUTED, true))
+        col.addView(label("Namn", 13f, pal.dim, 600))
         val name = field("t.ex. Kartongrör 50 mm", existing?.name ?: "")
         col.addView(name)
-        col.addView(label("Hur ska det räknas?", 12f, MUTED, true), lp(top = 10))
+        col.addView(label("Hur ska det räknas?", 13f, pal.dim, 600), lp(top = 10))
         val group = RadioGroup(this)
         val ids = HashMap<Int, Method>()
         Method.values().forEach { m ->
@@ -373,16 +441,16 @@ class MainActivity : Activity(), CountView.Listener {
             if (m == (existing?.method ?: Method.HOLLOW)) rb.isChecked = true
         }
         col.addView(group)
-        col.addView(label("Antal per markering (t.ex. 10 om varje markering är en bunt om 10)", 12f, MUTED, true), lp(top = 10))
+        col.addView(label("Antal per markering (t.ex. 10 om varje markering är en bunt om 10)", 13f, pal.dim, 600), lp(top = 10))
         val per = field("1", (existing?.perMark ?: 1).toString(), true)
         col.addView(per)
-        col.addView(label("Standard-artikelnummer (valfritt)", 12f, MUTED, true), lp(top = 10))
+        col.addView(label("Standard-artikelnummer (valfritt)", 13f, pal.dim, 600), lp(top = 10))
         val art = field("fylls i automatiskt", existing?.article ?: "")
         col.addView(art)
-        col.addView(label("Standard-benämning (valfritt)", 12f, MUTED, true), lp(top = 10))
+        col.addView(label("Standard-benämning (valfritt)", 13f, pal.dim, 600), lp(top = 10))
         val desc = field("t.ex. D32 1320mm", existing?.description ?: "")
         col.addView(desc)
-        val sensLabel = label("Känslighet: ${existing?.sens ?: 5}", 12f, MUTED, true)
+        val sensLabel = label("Känslighet: ${existing?.sens ?: 5}", 13f, pal.dim, 600)
         col.addView(sensLabel, lp(top = 10))
         val sb = SeekBar(this).apply {
             max = 9; progress = (existing?.sens ?: 5) - 1
@@ -395,7 +463,7 @@ class MainActivity : Activity(), CountView.Listener {
         col.addView(sb)
         val scroll = ScrollView(this).apply { addView(col) }
 
-        val b = AlertDialog.Builder(this)
+        val b = dialog()
             .setTitle(if (existing == null) "Ny materialtyp" else "Ändra materialtyp")
             .setView(scroll)
             .setPositiveButton("Spara") { _, _ ->
@@ -411,7 +479,7 @@ class MainActivity : Activity(), CountView.Listener {
             }
             .setNegativeButton("Avbryt", null)
         if (existing != null) b.setNeutralButton("Ta bort") { _, _ ->
-            AlertDialog.Builder(this).setMessage("Ta bort \"${existing.name}\"?")
+            dialog().setMessage("Ta bort \"${existing.name}\"?")
                 .setPositiveButton("Ta bort") { _, _ ->
                     Store.deleteMaterial(this, existing.id)
                     if (material?.id == existing.id) material = Store.materials(this).first()
@@ -606,92 +674,123 @@ class MainActivity : Activity(), CountView.Listener {
     }
 
     // ================= räkneskärmen =================
+    private var unitText: TextView? = null
+    private var partsText: TextView? = null
+    private var foundText: TextView? = null
+    private var manualText: TextView? = null
+    private var sensValue: TextView? = null
+    private var descText: TextView? = null
+
     private fun showCount() {
         onCountScreen = true
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.WHITE) }
+        Look.resolve(this); applySystemBars()
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
 
+        // material + benämning, och byt-knapp
         val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(INK); gravity = Gravity.CENTER_VERTICAL
-            setPadding(10.dp(), 8.dp(), 14.dp(), 8.dp())
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(20.dp(), 8.dp(), 12.dp(), 0)
         }
-        val mb = Button(this).apply {
-            isAllCaps = false; textSize = 14f; setTextColor(Color.WHITE)
-            background = rounded(0xFF3A3936.toInt(), 18); stateListAnimator = null
-            setPadding(14.dp(), 6.dp(), 14.dp(), 6.dp()); minHeight = 38.dp(); minimumHeight = 38.dp()
-            setOnClickListener { chooseMaterial() }
-        }
-        materialButton = mb
-        top.addView(mb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        val ct = label("–", 26f, Color.WHITE, true)
-        countText = ct
-        top.addView(ct)
+        val names = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val mt = label("", 16f, pal.fg, 600)
+        val dt = label("", 16f, pal.dim).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(8.dp(), 0, 0, 0) }
+        names.addView(mt); names.addView(dt)
+        top.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(btn("Byt", size = 16f, height = 48) { chooseMaterial() }, LinearLayout.LayoutParams(76.dp(), 48.dp()))
+        materialLabel = mt; descText = dt
         root.addView(top)
+
+        // det stora antalet: "650 rör."
+        val numRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM
+            setPadding(18.dp(), 0, 20.dp(), 0)
+        }
+        val ct = bigNumber("–", 96f)
+        countText = ct
+        numRow.addView(ct)
+        val unit = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(8.dp(), 0, 0, 10.dp()) }
+        val pt = label("", 14f, pal.dim)
+        val ut = label("", 28f, pal.fg, 600, -0.02f)
+        unit.addView(pt); unit.addView(ut)
+        unitText = ut; partsText = pt
+        numRow.addView(unit)
+        root.addView(numRow)
+
+        // förklaring: vad appen hittade och vad du lagt till
+        val legend = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(20.dp(), 2.dp(), 20.dp(), 10.dp())
+        }
+        legend.addView(TagSample(this, true, "12"), LinearLayout.LayoutParams(30.dp(), 18.dp()))
+        val ft = label("", 15f, pal.fg).apply { setPadding(8.dp(), 0, 22.dp(), 0) }
+        legend.addView(ft)
+        legend.addView(TagSample(this, false, "8"), LinearLayout.LayoutParams(24.dp(), 18.dp()))
+        val mn = label("", 15f, pal.fg).apply { setPadding(8.dp(), 0, 0, 0) }
+        legend.addView(mn)
+        foundText = ft; manualText = mn
+        root.addView(legend)
 
         val stage = FrameLayout(this)
         countView = CountView(this)
         countView.listener = this
         stage.addView(countView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val ht = label("", 13f, Color.WHITE).apply {
-            background = rounded(0xB8000000.toInt(), 16); setPadding(12.dp(), 6.dp(), 12.dp(), 6.dp())
+        val ht = label("", 15f, pal.fg, 500).apply {
+            setBackgroundColor(pal.bg); setPadding(12.dp(), 8.dp(), 12.dp(), 8.dp())
         }
         hintText = ht
-        stage.addView(ht, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 10.dp() })
-        val pg = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setBackgroundColor(0x88000000.toInt())
-            addView(ProgressBar(this@MainActivity))
-            addView(label("Räknar…", 15f, Color.WHITE, true).apply { tag = "busyText" })
+        stage.addView(ht, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        // räknar: bara text, ingen snurra att vänta på
+        val pg = FrameLayout(this).apply {
+            setBackgroundColor((pal.bg and 0x00FFFFFF) or (0xCC shl 24))
+            addView(label("Räknar…", 30f, pal.fg, 600, -0.03f).apply { tag = "busyText"; gravity = Gravity.CENTER },
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             visibility = View.GONE; isClickable = true
         }
         progress = pg
         stage.addView(pg, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(10.dp(), 8.dp(), 10.dp(), 10.dp()) }
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(20.dp(), 10.dp(), 20.dp(), 14.dp()) }
+        // känslighet: steg med − och + (stora mål i stället för ett smalt reglage)
         val sr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        sr.addView(label("Känslighet", 13f, MUTED))
-        val sb = SeekBar(this).apply {
-            max = 9; progress = sens - 1
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, f: Boolean) { sens = p + 1 }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
-            })
-            tag = "sens"
-        }
-        sr.addView(sb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        sr.addView(btn("Räkna om") { recount() })
+        sr.addView(label("Känslighet", 15f, pal.dim), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        sr.addView(btn("−", size = 26f, height = 56) { setSens(sens - 1) }, LinearLayout.LayoutParams(60.dp(), 56.dp()))
+        val sv = label("$sens", 22f, pal.fg, 600).apply { gravity = Gravity.CENTER }
+        sensValue = sv
+        sr.addView(sv, LinearLayout.LayoutParams(44.dp(), 56.dp()))
+        sr.addView(btn("+", size = 26f, height = 56) { setSens(sens + 1) }, LinearLayout.LayoutParams(60.dp(), 56.dp()).apply { rightMargin = 10.dp() })
+        sr.addView(btn("Räkna om", size = 17f, height = 56) { recount() }, LinearLayout.LayoutParams(112.dp(), 56.dp()))
         sensRow = sr
         bottom.addView(sr)
-        val pr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        pr.addView(label("Räknar den fel avstånd?", 13f, MUTED), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        pr.addView(btn("Tätare") { adjustPitch(0.5f) }, lp(ViewGroup.LayoutParams.WRAP_CONTENT, right = 6))
-        pr.addView(btn("Glesare") { adjustPitch(2f) }, lp(ViewGroup.LayoutParams.WRAP_CONTENT))
+        val pr = row(btn("Tätare") { adjustPitch(0.5f) }, btn("Glesare") { adjustPitch(2f) })
         pitchRow = pr
-        bottom.addView(pr, lp(top = 4))
-        val rr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        rr.addView(label("Ligger de i klungor? Visa hur stor EN är.", 13f, MUTED), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        rr.addView(btn("Visa en sak") {
+        bottom.addView(pr, lp(top = 10))
+        val rr = btn("Visa en sak (för klungor)") {
             if (countView.area == null) { toast("Dra först en ruta runt allt som ska räknas"); return@btn }
             setTool(CountView.Tool.REF)
-        }, lp(ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
         refRow = rr
-        bottom.addView(rr, lp(top = 4))
-        val tr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val tb = btn("Område") { setTool(if (material?.method == Method.SHEETS) CountView.Tool.LINE else CountView.Tool.AREA) }
-        val eb = btn("Rätta") { setTool(CountView.Tool.EDIT) }
+        bottom.addView(rr, lp(top = 10))
+        val tb = btn("Ny ruta") {
+            val draw = if (material?.method == Method.SHEETS) CountView.Tool.LINE else CountView.Tool.AREA
+            setTool(if (countView.tool == draw || countView.tool == CountView.Tool.REF) CountView.Tool.EDIT else draw)
+        }
         val ub = btn("Ångra") { countView.undo() }
-        val db = btn("Klar", true) { showResult() }
-        toolButton = tb; editButton = eb; undoButton = ub; doneButton = db
-        tr.addView(tb, lp(0, weight = 1f, right = 6))
-        tr.addView(eb, lp(0, weight = 1f, right = 6))
-        tr.addView(ub, lp(0, weight = 1f, right = 6))
-        tr.addView(db, lp(0, weight = 1f))
-        bottom.addView(tr, lp(top = 6))
+        val fb = btn("Hela bilden", size = 17f) { countView.fit() }
+        val db = btn("Klar", true, 24f, 64) { showResult() }
+        toolButton = tb; undoButton = ub; doneButton = db
+        bottom.addView(row(tb, ub, fb), lp(top = 10))
+        bottom.addView(db, lp(top = 10))
         root.addView(bottom)
         setContentView(root)
         updateCount()
+    }
+
+    private var materialLabel: TextView? = null
+
+    private fun setSens(v: Int) {
+        sens = v.coerceIn(1, 10)
+        sensValue?.text = "$sens"
     }
 
     private fun setBusy(on: Boolean, msg: String = "Räknar…") {
@@ -702,11 +801,10 @@ class MainActivity : Activity(), CountView.Listener {
 
     private fun applyMaterialToView() {
         val m = material ?: return
-        sens = m.sens
-        (sensRow?.findViewWithTag<SeekBar>("sens"))?.progress = sens - 1
-        materialButton?.text = "${m.name}  ▾"
+        setSens(m.sens)
+        materialLabel?.text = m.name
         countView.sheetMode = m.method == Method.SHEETS
-        toolButton?.text = if (m.method == Method.SHEETS) "Linje" else "Område"
+        toolButton?.text = if (m.method == Method.SHEETS) "Ny linje" else "Ny ruta"
         toolButton?.visibility = if (m.method == Method.MANUAL) View.GONE else View.VISIBLE
         sensRow?.visibility = if (m.method == Method.MANUAL) View.GONE else View.VISIBLE
         pitchRow?.visibility = if (m.method == Method.SHEETS) View.VISIBLE else View.GONE
@@ -725,24 +823,24 @@ class MainActivity : Activity(), CountView.Listener {
 
     private fun setTool(t: CountView.Tool) {
         countView.tool = t
-        setOn(toolButton, t != CountView.Tool.EDIT)
-        setOn(editButton, t == CountView.Tool.EDIT)
+        setOn(toolButton, t == CountView.Tool.AREA || t == CountView.Tool.LINE)
+        setOn(refRow as? Button, t == CountView.Tool.REF)
         hintText?.text = when (t) {
-            CountView.Tool.REF -> "Dra en tät ruta runt EN sak – gärna mitt i bilden"
+            CountView.Tool.REF -> "Dra en tät ruta runt EN sak, gärna mitt i bilden."
             CountView.Tool.AREA -> if (material?.method == Method.LOOSE)
-                "Dra en ruta innanför lådans kanter"
-            else "Dra en ruta runt det som ska räknas"
-            CountView.Tool.LINE -> "Dra en linje tvärs över stapeln, från översta till understa skivan"
+                "Dra en ruta innanför lådans kanter."
+            else "Dra en ruta runt det som ska räknas."
+            CountView.Tool.LINE -> "Dra en linje tvärs över stapeln, från översta till understa skivan."
             CountView.Tool.EDIT -> if (material?.method == Method.SHEETS)
-                "Tryck nära linjen: lägg till / ta bort · Nyp: zooma"
-            else "Tryck: lägg till / ta bort · Dra: flytta · Nyp: zooma"
+                "Tryck nära linjen: lägg till eller ta bort. Nyp för att zooma."
+            else "Tryck: lägg till eller ta bort. Dra: flytta. Nyp: zooma."
         }
     }
 
     private fun chooseMaterial() {
         val mats = Store.materials(this)
         val names = mats.map { "${it.name}  (${it.method.short})" }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Vad räknar du?")
+        dialog().setTitle("Vad räknar du?")
             .setItems(names) { _, i ->
                 val m = mats[i]
                 if (m.id == material?.id) return@setItems
@@ -815,7 +913,7 @@ class MainActivity : Activity(), CountView.Listener {
                 setBusy(false)
                 sheetPitchStrip = pitchStrip
                 if (pitchStrip in 0.5f..6.5f && res.points.size > 30) {
-                    AlertDialog.Builder(this).setTitle("Skivorna är för tunna i bilden")
+                    dialog().setTitle("Skivorna är för tunna i bilden")
                         .setMessage("Varje skiva är bara ca ${pitchStrip.roundToInt()} pixlar i fotot, för lite för en säker räkning. " +
                             "Gå närmare och fota en bunt i taget – tryck sedan Klar → \"+ Lägg till del\" för nästa bunt, så summeras de.")
                         .setPositiveButton("OK", null).show()
@@ -861,11 +959,15 @@ class MainActivity : Activity(), CountView.Listener {
     private fun updateCount() {
         if (!onCountScreen) return
         val st = stats()
-        countText?.text = if (bitmap == null) "–" else if (parts.isEmpty()) "${st[0]} st" else "${total()} st (del ${parts.size + 1})"
-        undoButton?.isEnabled = countView.canUndo
-        undoButton?.alpha = if (countView.canUndo) 1f else 0.4f
-        doneButton?.isEnabled = st[4] > 0
-        doneButton?.alpha = if (st[4] > 0) 1f else 0.4f
+        countText?.text = if (bitmap == null) "–" else "${total()}"
+        countText?.let { val n = it.text.toString(); it.textSize = when { n.length >= 5 -> 63f; n.length == 4 -> 77f; else -> 96f } }
+        unitText?.text = unitWord(material)
+        partsText?.text = if (parts.isEmpty()) "" else "del ${parts.size + 1}"
+        foundText?.text = "${st[1]} hittade"
+        manualText?.text = "${st[2]} tillagda av dig"
+        descText?.text = fields["description"].orEmpty()
+        setEnabledLook(undoButton, countView.canUndo)
+        setEnabledLook(doneButton, st[4] > 0)
     }
 
     // ================= etikett (OCR) =================
@@ -944,34 +1046,78 @@ class MainActivity : Activity(), CountView.Listener {
         return countView.renderExport(h1, h2)
     }
 
+    /** Helskärm i appens färger ovanpå räkningen (räkningen ligger kvar under). */
+    private fun fullScreen(): android.app.Dialog {
+        val d = android.app.Dialog(this, if (pal.dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
+        d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(pal.bg))
+        applySystemBars(d.window)
+        return d
+    }
+
+    private fun screenTop(title: String, sub: String, onBack: () -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        setPadding(20.dp(), 8.dp(), 12.dp(), 0)
+        addView(label(title, 16f, pal.fg, 600))
+        addView(label(sub, 16f, pal.dim).apply { setPadding(8.dp(), 0, 0, 0) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(btn("Tillbaka", size = 16f, height = 48) { onBack() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, 48.dp()))
+    }
+
+    /** "Etiketten säger 660. [10 färre]" – skillnaden på tejp. */
+    private fun expectedLine(tv: TextView) {
+        val exp = fields["expected"].orEmpty().trim().toIntOrNull()
+        if (exp == null) { tv.visibility = View.GONE; return }
+        tv.visibility = View.VISIBLE
+        val diff = total() - exp
+        val tail = when { diff == 0 -> "stämmer"; diff < 0 -> "${-diff} färre"; else -> "$diff fler" }
+        val head = "Etiketten säger $exp. "
+        val sp = android.text.SpannableString(head + " $tail ")
+        sp.setSpan(android.text.style.BackgroundColorSpan(pal.acc), head.length, sp.length, 0)
+        sp.setSpan(android.text.style.ForegroundColorSpan(pal.ink), head.length, sp.length, 0)
+        tv.text = sp
+    }
+
     private fun showResult() {
         val time = now()
         val st = stats()
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(20.dp(), 12.dp(), 20.dp(), 4.dp()) }
-        val sum = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(0xFFFFF3EC.toInt(), 12, 0xFFF6CDB8.toInt())
-            setPadding(14.dp(), 10.dp(), 14.dp(), 10.dp())
-            addView(label("${total()}", 40f, INK, true))
-            val per = material?.perMark ?: 1
-            val det = buildString {
-                append("st ${material?.name ?: ""}\n")
-                if (parts.isNotEmpty()) append("Delar: " + (parts + st[0]).joinToString(" + ") + "\n")
-                if (per > 1) append("${st[4]} markeringar × $per\n")
-                append("${st[1]} auto · ${st[2]} tillagda · ${st[3]} borttagna")
-            }
-            addView(label(det, 12f, MUTED).apply { setPadding(12.dp(), 0, 0, 0) })
+        val dlg = fullScreen()
+        val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
+        outer.addView(screenTop("Rapport", time.replace("-", "‑")) { dlg.dismiss() })
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(20.dp(), 4.dp(), 20.dp(), 20.dp()) }
+        scroll.addView(col)
+        outer.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // det stora antalet
+        val numRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+        numRow.addView(bigNumber("${total()}", 120f))
+        numRow.addView(label(unitWord(material), 30f, pal.fg, 600, -0.02f).apply { setPadding(8.dp(), 0, 0, 14.dp()) })
+        col.addView(numRow)
+        val exp = label("", 22f, pal.fg, 600, -0.01f)
+        expectedLine(exp)
+        col.addView(exp, lp(top = 4))
+        val per = material?.perMark ?: 1
+        val sub = buildString {
+            if (parts.isNotEmpty()) append("Delar: " + (parts + st[0]).joinToString(" + "))
+            if (per > 1) { if (isNotEmpty()) append(" · "); append("${st[4]} markeringar × $per") }
         }
-        col.addView(sum)
-        val preview = label("", 12f, MUTED).apply { typeface = Typeface.MONOSPACE; setPadding(0, 10.dp(), 0, 0) }
+        if (sub.isNotEmpty()) col.addView(label(sub, 15f, pal.dim), lp(top = 8))
+
+        // uppgifterna – går att ändra direkt på raden
         fieldViews = HashMap()
-        val names = mapOf("article" to "Artikelnummer", "batch" to "Batchnummer", "description" to "Benämning",
-            "expected" to "Förväntat antal (enligt etikett)",
-            "location" to "Lagerplats", "comment" to "Kommentar")
-        for (k in fieldKeys) {
-            col.addView(label(names[k] ?: k, 12f, MUTED, true), lp(top = 10))
+        val names = listOf("article" to "Artikelnummer", "description" to "Benämning", "batch" to "Batch",
+            "location" to "Lagerplats", "expected" to "Förväntat antal", "comment" to "Kommentar")
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(list, lp(top = 18))
+        for ((k, name) in names) {
+            list.addView(rule(), ruleLp())
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = 56.dp() }
+            r.addView(label(name, 15f, pal.dim), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             val et = EditText(this).apply {
                 setText(fields[k] ?: ""); setSingleLine()
+                background = null; gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                textSize = if (k == "comment") 17f else 21f; typeface = tf(if (k == "comment") 500 else 600)
+                setTextColor(pal.fg); setHintTextColor(pal.dim); hint = "–"
+                setPadding(12.dp(), 10.dp(), 0, 10.dp())
                 if (k == "batch") inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
                 if (k == "expected") inputType = InputType.TYPE_CLASS_NUMBER
                 addTextChangedListener(object : TextWatcher {
@@ -980,47 +1126,44 @@ class MainActivity : Activity(), CountView.Listener {
                     override fun afterTextChanged(s: Editable?) {
                         fields[k] = s?.toString() ?: ""
                         Store.setField(this@MainActivity, k, fields[k] ?: "")
-                        preview.text = report(time)
+                        if (k == "expected") expectedLine(exp)
                     }
                 })
             }
             fieldViews[k] = et
-            col.addView(et)
+            r.addView(et, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            list.addView(r)
         }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(btn("Fota etikett") { takePhoto(REQ_LABEL) }, lp(0, weight = 1f, right = 8))
-        row.addView(btn("Kopiera") {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("Räkning", report(time))); toast("Kopierat")
-        }, lp(0, weight = 1f))
-        col.addView(row, lp(top = 12))
-        var dlgRef: AlertDialog? = null
-        col.addView(btn("+ Lägg till del (fota nästa bunt)") {
-            parts.add(stats()[0]); addingPart = true
-            dlgRef?.dismiss()
-            takePhoto(REQ_CAMERA)
-        }, lp(top = 8))
-        col.addView(label("Stor stapel? Fota en bunt i taget på nära håll – delarna summeras.", 12f, MUTED), lp(top = 4))
-        preview.text = report(time)
-        col.addView(preview)
-        val scroll = ScrollView(this).apply { addView(col) }
+        fun fixedRow(name: String, value: String) {
+            list.addView(rule(), ruleLp())
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = 56.dp() }
+            r.addView(label(name, 15f, pal.dim), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            r.addView(label(value, 19f, pal.fg, 600).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            list.addView(r)
+        }
+        fixedRow("Material", material?.name ?: "")
+        fixedRow("Räknat", "${st[1]} hittade + ${st[2]} tillagda" + if (st[3] > 0) " − ${st[3]} borttagna" else "")
+        list.addView(rule(), ruleLp())
 
-        val dlg = AlertDialog.Builder(this)
-            .setTitle("Resultat")
-            .setView(scroll)
-            .setPositiveButton("Spara", null)
-            .setNeutralButton("Dela", null)
-            .setNegativeButton("Tillbaka", null)
-            .create()
-        dlgRef = dlg
-        dlg.setOnShowListener {
-            dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                if (save(time)) { toast("Sparat i historiken"); dlg.dismiss() }
-            }
-            dlg.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener { share(time) }
-        }
+        col.addView(btn("Dela rapport och bild", true, 22f, 72) { share(time) }, lp(top = 22))
+        col.addView(row(
+            btn("Spara") { if (save(time)) { toast("Sparat i historiken"); dlg.dismiss() } },
+            btn("Kopiera text", size = 17f) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Räkning", report(time))); toast("Kopierat")
+            }), lp(top = 10))
+        col.addView(row(
+            btn("Fota etikett", size = 17f) { takePhoto(REQ_LABEL) },
+            btn("+ Lägg till del", size = 17f) {
+                parts.add(stats()[0]); addingPart = true
+                dlg.dismiss()
+                takePhoto(REQ_CAMERA)
+            }), lp(top = 10))
+        col.addView(label("Stor stapel? Fota en bunt i taget på nära håll, så summeras delarna.", 14f, pal.dim), lp(top = 10))
+
+        dlg.setContentView(outer)
         resultOpen = true
-        dlg.setOnDismissListener { fieldViews = HashMap(); resultOpen = false }
+        dlg.setOnDismissListener { fieldViews = HashMap(); resultOpen = false; updateCount() }
         dlg.show()
     }
 
@@ -1067,33 +1210,48 @@ class MainActivity : Activity(), CountView.Listener {
     // ================= historik =================
     private fun showHistory() {
         val list = Store.history(this)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(20.dp(), 8.dp(), 20.dp(), 8.dp()) }
-        if (list.isEmpty()) col.addView(label("Inga sparade räkningar ännu.", 14f, MUTED))
+        val dlg = fullScreen()
+        val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg) }
+        outer.addView(screenTop("Historik", "") { dlg.dismiss() })
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(20.dp(), 4.dp(), 20.dp(), 20.dp()) }
+        scroll.addView(col)
+        outer.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val numRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+        numRow.addView(bigNumber("${list.size}", 96f))
+        numRow.addView(label(if (list.size == 1) "räkning." else "räkningar.", 28f, pal.fg, 600, -0.02f).apply { setPadding(8.dp(), 0, 0, 10.dp()) })
+        col.addView(numRow)
+        if (list.isEmpty()) col.addView(label("Inga sparade räkningar ännu.", 17f, pal.dim), lp(top = 12))
+        else col.addView(label("Tryck på en rad för att dela den.", 15f, pal.dim), lp(top = 8))
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(rows, lp(top = 14))
         for (h in list) {
+            rows.addView(rule(), ruleLp())
             val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(0, 10.dp(), 0, 10.dp())
-                addView(label("${h.total} st · ${h.material}", 16f, INK, true))
+                orientation = LinearLayout.VERTICAL; setPadding(0, 12.dp(), 0, 12.dp()); minimumHeight = 64.dp()
+                val l1 = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+                l1.addView(label("${h.total}", 30f, pal.fg, 600, -0.04f))
+                l1.addView(label(h.material, 18f, pal.fg, 600).apply { setPadding(10.dp(), 0, 0, 3.dp()) })
+                addView(l1)
                 addView(label(listOf(h.time, h.article.ifBlank { null }?.let { "art $it" }, h.batch.ifBlank { null }?.let { "batch $it" },
-                    h.location.ifBlank { null }).filterNotNull().joinToString(" · "), 13f, MUTED))
+                    h.location.ifBlank { null }).filterNotNull().joinToString(" · "), 15f, pal.dim), lp(top = 4))
                 setOnClickListener { shareHistory(h) }
             }
-            col.addView(item)
-            col.addView(View(this).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
+            rows.addView(item)
         }
-        if (list.isNotEmpty()) col.addView(label("Tryck på en rad för att dela den.", 12f, MUTED), lp(top = 8))
-        val b = AlertDialog.Builder(this).setTitle("Historik").setView(ScrollView(this).apply { addView(col) })
-            .setNegativeButton("Stäng", null)
         if (list.isNotEmpty()) {
-            b.setPositiveButton("Exportera CSV") { _, _ -> exportCsv(list) }
-            b.setNeutralButton("Rensa") { _, _ ->
-                AlertDialog.Builder(this).setMessage("Rensa hela historiken?")
+            rows.addView(rule(), ruleLp())
+            col.addView(btn("Exportera CSV", true, 22f, 68) { exportCsv(list) }, lp(top = 22))
+            col.addView(btn("Rensa historiken") {
+                dialog().setMessage("Rensa hela historiken?")
                     .setPositiveButton("Rensa") { _, _ ->
                         list.forEach { if (it.image.isNotBlank()) File(it.image).delete() }
-                        Store.clearHistory(this); toast("Historiken rensad")
+                        Store.clearHistory(this); toast("Historiken rensad"); dlg.dismiss()
                     }.setNegativeButton("Avbryt", null).show()
-            }
+            }, lp(top = 10))
         }
-        b.show()
+        dlg.setContentView(outer)
+        dlg.show()
     }
 
     private fun shareHistory(h: HistoryEntry) {

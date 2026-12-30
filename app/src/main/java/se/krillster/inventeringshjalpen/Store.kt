@@ -90,6 +90,10 @@ object Store {
     fun getLastMaterial(ctx: Context): String? = prefs(ctx).getString("lastMaterial", null)
     fun setLastMaterial(ctx: Context, id: String) = prefs(ctx).edit().putString("lastMaterial", id).apply()
 
+    /** Tema: "light", "dark" eller "system". */
+    fun getTheme(ctx: Context): String = prefs(ctx).getString("theme", "system") ?: "system"
+    fun setTheme(ctx: Context, v: String) = prefs(ctx).edit().putString("theme", v).apply()
+
     fun getField(ctx: Context, key: String) = prefs(ctx).getString("f_$key", "") ?: ""
     fun setField(ctx: Context, key: String, v: String) = prefs(ctx).edit().putString("f_$key", v).apply()
 
